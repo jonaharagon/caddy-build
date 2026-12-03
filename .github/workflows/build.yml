@@ -28,10 +28,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: ${{ inputs.go || '~1.26.4' }}
 
@@ -46,7 +46,7 @@ jobs:
           ./caddy-$GOOS-$GOARCH build-info
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: caddy-${{ env.GOOS }}-${{ env.GOARCH }}
           path: caddy-${{ env.GOOS }}-${{ env.GOARCH }}
