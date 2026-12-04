@@ -193,3 +193,7 @@ require (
 	howett.net/plist v1.0.1 // indirect
 	inet.af/netaddr v0.0.0-20230525184311-b8eac61e914a // indirect
 )
+
+// v0.1.4 plus a fix for SvcParams ordering (PowerDNS rejects unsorted HTTPS records, breaking ECH publishing).
+// Drop this and third_party/libdns-powerdns once the fix is released upstream.
+replace github.com/libdns/powerdns => ./third_party/libdns-powerdns
