@@ -35,8 +35,8 @@ jobs:
         with:
           go-version: ${{ inputs.go || '~1.26.4' }}
 
-      - name: Test S3 storage listing
-        run: go test github.com/ss098/certmagic-s3
+      - name: Test patched modules
+        run: go test github.com/ss098/certmagic-s3 github.com/libdns/powerdns
         env:
           GOOS: linux
           GOARCH: amd64

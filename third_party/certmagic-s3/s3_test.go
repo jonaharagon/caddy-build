@@ -4,13 +4,16 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/minio/minio-go/v7"
+	"go.uber.org/zap"
 )
 
 type listTransport struct {
@@ -86,6 +89,58 @@ func TestList(t *testing.T) {
 		}
 	}
 }
+
+// fakeBucket adds object HEAD and DELETE on top of listTransport.
+type fakeBucket map[string]bool
+
+func (b fakeBucket) RoundTrip(r *http.Request) (*http.Response, error) {
+	key := strings.TrimPrefix(r.URL.Path, "/test-bucket/")
+	status := 0
+	switch r.Method {
+	case http.MethodDelete:
+		delete(b, key)
+		status = 204
+	case http.MethodHead:
+		status = 404
+		if b[key] {
+			status = 200
+		}
+	default:
+		return listTransport{keys: slices.Sorted(maps.Keys(b))}.RoundTrip(r)
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{"Last-Modified": {"Mon, 02 Jan 2006 15:04:05 GMT"}}, Body: http.NoBody, Request: r}, nil
+}
+
+func TestDeleteAndExistsDirectory(t *testing.T) {
+	bucket := fakeBucket{
+		"certmagic/ech/configs/151/config.bin": true,
+		"certmagic/ech/configs/151/key.bin":    true,
+		"certmagic/ech/configs/170/key.bin":    true,
+	}
+	client, err := minio.New("s3.example.test", &minio.Options{Region: "us-east-1", Transport: bucket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &S3{client: client, logger: zap.NewNop(), Bucket: "test-bucket", Prefix: "certmagic"}
+	ctx := context.Background()
+
+	if !s.Exists(ctx, "ech/configs/151") || !s.Exists(ctx, "ech/configs/151/key.bin") || s.Exists(ctx, "ech/configs/15") {
+		t.Fatal("Exists is wrong for a directory, a file, or a partial name")
+	}
+	if err := s.Delete(ctx, "ech/configs/151"); err != nil {
+		t.Fatal(err)
+	}
+	if s.Exists(ctx, "ech/configs/151") {
+		t.Fatal("directory still exists after Delete")
+	}
+	if want := (fakeBucket{"certmagic/ech/configs/170/key.bin": true}); !reflect.DeepEqual(bucket, want) {
+		t.Fatalf("left in bucket: %v, want %v", bucket, want)
+	}
+	if err := s.Delete(ctx, ""); err == nil || len(bucket) != 1 {
+		t.Fatal("Delete with an empty key must fail and remove nothing")
+	}
+}
+
 func TestListError(t *testing.T) {
 	client, err := minio.New("s3.example.test", &minio.Options{Region: "us-east-1", Transport: listTransport{fail: true}})
 	if err != nil {

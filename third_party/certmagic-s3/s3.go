@@ -237,19 +237,38 @@ func (s3 *S3) Load(ctx context.Context, key string) ([]byte, error) {
 }
 
 func (s3 *S3) Delete(ctx context.Context, key string) error {
-	key = s3.KeyPrefix(key)
+	// An empty key would remove everything under the prefix, or the whole bucket.
+	if path.Join(key) == "" {
+		return errors.New("refusing to delete an empty key")
+	}
 
-	s3.logger.Debug(fmt.Sprintf("Delete key: %s", key))
+	s3.logger.Debug(fmt.Sprintf("Delete key: %s", s3.KeyPrefix(key)))
 
-	return s3.client.RemoveObject(ctx, s3.Bucket, key, minio.RemoveObjectOptions{})
+	// S3 has no directories: a directory key is every object under it.
+	children, err := s3.List(ctx, key, true)
+	if err != nil {
+		return err
+	}
+	for _, k := range append(children, key) {
+		if err := s3.client.RemoveObject(ctx, s3.Bucket, s3.KeyPrefix(k), minio.RemoveObjectOptions{}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s3 *S3) Exists(ctx context.Context, key string) bool {
+	relative := key
 	key = s3.KeyPrefix(key)
 
 	_, err := s3.client.StatObject(ctx, s3.Bucket, key, minio.StatObjectOptions{})
 
 	exists := err == nil
+	if !exists {
+		// A directory key exists when any object is under it.
+		children, _ := s3.List(ctx, relative, false)
+		exists = len(children) > 0
+	}
 
 	s3.logger.Debug(fmt.Sprintf("Check exists: %s, %t", key, exists))
 
