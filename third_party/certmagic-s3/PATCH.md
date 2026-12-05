@@ -15,6 +15,11 @@ for a key that has objects under it. S3 has no directories, so without this ECH
 never removes an expired config directory and cannot see that a config ID is
 taken. Delete refuses an empty key, which would empty the whole prefix.
 
+Local patch: Exists is also true, with a warning, when the key could not be
+listed, so ECH never reuses a config ID it could not check. Load no longer asks
+Exists first: it reads the object and returns fs.ErrNotExist only for a real
+"no such key" answer. Any other failure is returned as an error.
+
 No changes to storage format, credentials, or module registration.
 
 Local patch: Lock and Unlock are real. Upstream's did nothing, so servers sharing

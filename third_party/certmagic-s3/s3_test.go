@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"net/http"
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -119,6 +121,15 @@ func (b *fakeBucket) RoundTrip(r *http.Request) (*http.Response, error) {
 		if _, ok := b.objects[key]; ok {
 			status = 200
 		}
+	case http.MethodGet:
+		if key != "" { // an object read; a GET on the bucket itself is a listing
+			status, body := 404, `<Error><Code>NoSuchKey</Code></Error>`
+			if _, ok := b.objects[key]; ok {
+				status, body = 200, "value of "+key
+			}
+			return &http.Response{StatusCode: status, ContentLength: int64(len(body)), Header: http.Header{"Last-Modified": {"Mon, 02 Jan 2006 15:04:05 GMT"}, "Content-Length": {strconv.Itoa(len(body))}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+		}
+		fallthrough
 	default:
 		return listTransport{keys: slices.Sorted(maps.Keys(b.objects)), modified: b.objects}.RoundTrip(r)
 	}
@@ -227,6 +238,32 @@ func TestLockLifecycle(t *testing.T) {
 	}
 }
 
+func TestLoad(t *testing.T) {
+	bucket := &fakeBucket{objects: map[string]time.Time{"certmagic/ech/configs/151/key.bin": time.Now()}}
+	s := bucket.storage(t)
+	ctx := context.Background()
+
+	value, err := s.Load(ctx, "ech/configs/151/key.bin")
+	if err != nil || string(value) != "value of certmagic/ech/configs/151/key.bin" {
+		t.Fatalf("Load of a present key returned %q, %v", value, err)
+	}
+	// A missing file and a directory are both "not exist", which callers rely on.
+	for _, key := range []string{"ech/configs/151/meta.json", "ech/configs/151"} {
+		if _, err := s.Load(ctx, key); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("Load(%q) returned %v, want fs.ErrNotExist", key, err)
+		}
+	}
+	// A failing bucket is an error, never "not exist".
+	down, err := minio.New("s3.example.test", &minio.Options{Region: "us-east-1", Transport: listTransport{fail: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.client = down
+	if _, err := s.Load(ctx, "ech/configs/151/key.bin"); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Load from a failing bucket returned %v, want a real error", err)
+	}
+}
+
 func TestDeleteAndExistsDirectory(t *testing.T) {
 	old := time.Now().Add(-time.Hour)
 	bucket := &fakeBucket{objects: map[string]time.Time{
@@ -263,8 +300,12 @@ func TestListError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &S3{client: client, Bucket: "test-bucket"}
+	s := &S3{client: client, Bucket: "test-bucket", logger: zap.NewNop()}
 	if _, err := s.List(context.Background(), "ech/configs", false); err == nil {
 		t.Fatal("listing error was swallowed")
+	}
+	// An ECH config ID that could not be checked must not look free.
+	if !s.Exists(context.Background(), "ech/configs/151") {
+		t.Fatal("Exists reported a key as missing when listing failed")
 	}
 }

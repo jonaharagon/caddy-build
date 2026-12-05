@@ -342,10 +342,6 @@ func (s3 *S3) Store(ctx context.Context, key string, value []byte) error {
 }
 
 func (s3 *S3) Load(ctx context.Context, key string) ([]byte, error) {
-	if !s3.Exists(ctx, key) {
-		return nil, fs.ErrNotExist
-	}
-
 	key = s3.KeyPrefix(key)
 
 	s3.logger.Debug(fmt.Sprintf("Load key: %s", key))
@@ -358,7 +354,13 @@ func (s3 *S3) Load(ctx context.Context, key string) ([]byte, error) {
 
 	defer object.Close()
 
-	return io.ReadAll(object)
+	value, err := io.ReadAll(object)
+	// Only a real "no such key" answer is "not exist"; callers treat any
+	// other error as a failure, not as a missing key.
+	if minio.ToErrorResponse(err).Code == "NoSuchKey" {
+		return nil, fs.ErrNotExist
+	}
+	return value, err
 }
 
 func (s3 *S3) Delete(ctx context.Context, key string) error {
@@ -399,9 +401,13 @@ func (s3 *S3) Exists(ctx context.Context, key string) bool {
 
 	exists := err == nil
 	if !exists {
-		// A directory key exists when any object is under it.
-		children, _ := s3.List(ctx, relative, false)
-		exists = len(children) > 0
+		// A directory key exists when any object is under it. If listing fails,
+		// say it exists: ECH must not reuse a config ID it could not check.
+		children, err := s3.List(ctx, relative, false)
+		if err != nil {
+			s3.logger.Warn("could not list key; treating it as existing", zap.String("key", key), zap.Error(err))
+		}
+		exists = err != nil || len(children) > 0
 	}
 
 	s3.logger.Debug(fmt.Sprintf("Check exists: %s, %t", key, exists))
