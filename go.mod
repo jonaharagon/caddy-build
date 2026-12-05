@@ -197,3 +197,6 @@ require (
 // v0.1.4 plus a fix for SvcParams ordering (PowerDNS rejects unsorted HTTPS records, breaking ECH publishing).
 // Drop this and third_party/libdns-powerdns once the fix is released upstream.
 replace github.com/libdns/powerdns => ./third_party/libdns-powerdns
+
+// Keep the pinned S3 module with a local List fix for ECH config discovery.
+replace github.com/ss098/certmagic-s3 => ./third_party/certmagic-s3
